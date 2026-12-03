@@ -523,7 +523,7 @@ var TZS = [['Europe/Paris','파리'],['Europe/London','런던'],['Europe/Rome','
 var CATS = [['sight','관광'],['food','식사'],['cafe','카페'],['shop','쇼핑'],['stay','숙소'],['etc','기타']];
 var SPEND_CATS = ['식사','카페','교통','관광','쇼핑','숙소','기타'];
 var DOW = ['일','월','화','수','목','금','토'];
-var APP_VER = '1203-d';
+var APP_VER = '1203-e';
 var LS_KEY = 'travel-calendar-v1';
 /* 새 버전 알림 */
 function checkUpdate() {
@@ -1511,9 +1511,9 @@ function checkPending() {
   if (!S) return;
   var msg = '', ask = null;
   S.stops.forEach(function (b) {
-    if (!b.autoStart && !b.checkGap) return;
+    if (!b.autoStart && !b.checkGap && !b.pullAfter) return;
     var a = prevStop(b);
-    if (!a) { delete b.autoStart; delete b.checkGap; return; }
+    if (!a) { delete b.autoStart; delete b.checkGap; delete b.pullAfter; return; }
     if (!moveKnown(a, b)) return;            // 아직 이동시간 계산 중
     if (b.autoStart) {
       delete b.autoStart;
@@ -1523,12 +1523,32 @@ function checkPending() {
         if (toMin(b.end) != null && toMin(b.end) <= st) b.end = '';
       }
     }
+    if (b.pullAfter) { delete b.pullAfter; var pm2 = pullChain(b); if (pm2) msg = pm2; }
     if (b.checkGap) { delete b.checkGap; if (gapShort(a, b) > 0) { if (b.startAuto && stopEnd(a) != null) { var ns = stopEnd(a) + moveMin(b), d0 = toMin(b.end) != null ? toMin(b.end) - toMin(b.start) : null; b.start = fromMin(ns); if (d0 != null) b.end = fromMin(ns + d0); msg = b.title + ' 시작을 ' + b.start + '로 다시 맞췄어요'; } else if (!ask) ask = b.id; } }
   });
   if (msg || ask) {
     if (ask && !ui.sheet) ui.sheet = {type: 'gap', id: ask, asked: true};
     commit(msg || null, msg ? '도착 시간 자동 채우기' : null);
   }
+}
+// 이동 수단을 바꿔서 시간이 남으면, 도착 시간에 맞춰 이 일정과 이어진 뒤 일정들을 당겨요
+function pullChain(b) {
+  var a = prevStop(b); if (!a || stopEnd(a) == null || toMin(b.start) == null || isFixedStop(b)) return '';
+  var arr = stopEnd(a) + (isTravelStop(b) ? 0 : moveMin(b)), delta = toMin(b.start) - arr;
+  if (delta < 5) return '';
+  var L = stopsOn(b.date), i = L.indexOf(b), n = 0, origEnd = {};
+  L.forEach(function (x) { origEnd[x.id] = stopEnd(x); });
+  for (var k = i; k < L.length; k++) {
+    var c = L[k];
+    if (k > i) {
+      var p = L[k - 1], gap = toMin(c.start) - origEnd[p.id];
+      if (isFixedStop(c) || toMin(c.start) == null || gap > (isTravelStop(c) ? 0 : moveMin(c)) + 10) break;   // 여유가 있던 일정부터는 그대로
+    }
+    var s0 = toMin(c.start), e0 = toMin(c.end);
+    c.start = fromMin(s0 - delta); if (e0 != null) c.end = fromMin(e0 - delta);
+    n++;
+  }
+  return b.title + (n > 1 ? '부터 일정 ' + n + '개를' : '을(를)') + ' ' + fmtMin(delta) + ' 당겼어요';
 }
 var optsBusy = {};
 function fetchMoveOpts(id) {
@@ -1900,11 +1920,12 @@ var A = {
     var b = findStop(el.dataset.id), a = b && prevStop(b); if (!b || !a) return; var m = el.dataset.m || '';
     var base = 'v2|' + placeOf(a) + ' → ' + placeOf(b), mo = b.moveOpts && b.moveOpts.key === base ? b.moveOpts : null;
     var o = mo && m ? mo.opts.filter(function (x) { return x.m === m; })[0] : null;
-    b.moveMode = m; b.checkGap = true;
+    b.moveMode = m; b.checkGap = true; b.pullAfter = true;
     if (!m) { b.moveAuto = true; b.moveKey = ''; b.move = ''; }
     else if (o) { b.move = (o.line && m !== 'walk' && m !== 'taxi' && m !== 'car' ? o.line : modeName(m).split('·')[0]) + ' · 약 ' + fmtMin(o.min); b.moveAuto = true; b.moveKey = base + '|' + m; }
     else { b.move = ''; b.moveAuto = true; b.moveKey = ''; }
-    ui.sheet = null; commit(m ? '이동 수단을 ' + modeName(m) + '(으)로 정했어요' : '이동 수단을 자동으로 돌렸어요');
+    var pm = moveKnown(a, b) ? pullChain(b) : ''; if (moveKnown(a, b)) delete b.pullAfter;
+    ui.sheet = null; commit((m ? '이동 수단을 ' + modeName(m) + '(으)로 정했어요' : '이동 수단을 자동으로 돌렸어요') + (pm ? ' · ' + pm : ''));
   },
   undo: function () { if (H.length) histRestore(0); },
   histRestore: function (el) { histRestore(+el.dataset.i); },
