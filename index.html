@@ -523,7 +523,7 @@ var TZS = [['Europe/Paris','파리'],['Europe/London','런던'],['Europe/Rome','
 var CATS = [['sight','관광'],['food','식사'],['cafe','카페'],['shop','쇼핑'],['stay','숙소'],['etc','기타']];
 var SPEND_CATS = ['식사','카페','교통','관광','쇼핑','숙소','기타'];
 var DOW = ['일','월','화','수','목','금','토'];
-var APP_VER = '1203-e';
+var APP_VER = '1203-f';
 var LS_KEY = 'travel-calendar-v1';
 /* 새 버전 알림 */
 function checkUpdate() {
@@ -1532,6 +1532,7 @@ function checkPending() {
   }
 }
 // 이동 수단을 바꿔서 시간이 남으면, 도착 시간에 맞춰 이 일정과 이어진 뒤 일정들을 당겨요
+function slackOf(b) { var a = prevStop(b); if (!a || stopEnd(a) == null || toMin(b.start) == null || isFixedStop(b) || !moveKnown(a, b)) return 0; var d = toMin(b.start) - (stopEnd(a) + (isTravelStop(b) ? 0 : moveMin(b))); return d >= 5 ? d : 0; }
 function pullChain(b) {
   var a = prevStop(b); if (!a || stopEnd(a) == null || toMin(b.start) == null || isFixedStop(b)) return '';
   var arr = stopEnd(a) + (isTravelStop(b) ? 0 : moveMin(b)), delta = toMin(b.start) - arr;
@@ -1575,6 +1576,7 @@ function movePill(a, s) {
   return '<div style="display:flex;gap:10px;align-items:center;min-height:44px"><div style="width:48px"></div><div style="width:14px;align-self:stretch;display:flex;justify-content:center"><div style="border-left:2px dashed #CDD1D8"></div></div>' +
     '<button type="button" class="mvp' + (far ? ' warn' : s.moveMode ? ' set' : '') + '" data-act="sheet" data-type="move" data-id="' + s.id + '" aria-label="' + esc(a.title) + '에서 ' + esc(s.title) + '까지 이동 수단 고르기">' +
     (far ? svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>', 14, 2.2) + '먼 거리 · 이동 수단 정하기' : svg(ic, 14) + esc(mv) + (s.moveAuto && s.move && !s.moveMode ? '<span title="자동 계산" style="display:inline-flex;color:var(--deep);opacity:.75">' + svg(I.spark, 11, 2) + '</span>' : '')) + svg(I.next, 12, 2.2) + '</button>' +
+    (!sh2 && s.moveMode && slackOf(s) >= 15 ? '<button type="button" data-act="pullNow" data-id="' + s.id + '" style="border:0;background:transparent;padding:4px;font-size:12px;font-weight:700;color:var(--deep);font-family:inherit">' + fmtMin(slackOf(s)) + ' 여유 · 당기기</button>' : '') +
     (sh2 ? '<button type="button" data-act="sheet" data-type="gap" data-id="' + s.id + '" style="border:0;background:transparent;padding:4px;font-size:12px;font-weight:700;color:#A35A12;font-family:inherit">' + sh2 + '분 부족</button>' : '') + '</div>';
 }
 function movePairs() {
@@ -1798,6 +1800,7 @@ function sheetHtml() {
       var cur = MODES.filter(function (m) { return m[0] === (mb.moveMode || ''); })[0] || MODES[0];
       body = '<h3>' + esc(ma.title) + ' → ' + esc(mb.title) + '</h3><p style="margin:-6px 0 0;font-size:12px;color:var(--muted);line-height:1.5">' + (mo && mo.km ? '약 ' + mo.km + 'km · ' : '') + (optsBusy[mb.id] ? '수단별 예상 시간 계산 중…' : '고르면 이 시간으로 일정 사이를 계산해요') + '</p>' +
         '<div style="display:flex;flex-direction:column;gap:8px">' + rows + '</div>' +
+        (slackOf(mb) ? '<button type="button" class="btn" data-act="pullNow" data-id="' + mb.id + '">' + esc(mb.title) + '을(를) ' + fromMin(toMin(mb.start) - slackOf(mb)) + '로 당기기 <span style="font-weight:500;opacity:.7">(' + fmtMin(slackOf(mb)) + ' 여유)</span></button>' : '') +
         '<p style="margin:0;font-size:11px;color:var(--muted);line-height:1.5">예상 시간은 문 앞에서 문 앞까지예요. 기차·비행기는 역·공항까지 가는 시간과 대기, 수속까지 포함해요.</p>' +
         '<div style="display:flex;gap:8px"><a class="btn soft" style="flex:1;display:flex;align-items:center;justify-content:center;text-decoration:none" href="https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(placeOf(ma)) + '&destination=' + encodeURIComponent(placeOf(mb)) + '&travelmode=' + cur[2] + '" target="_blank" rel="noopener">구글 지도로 길 보기</a><button type="button" class="btn soft" data-act="closeSheet" style="flex:1">닫기</button></div>';
     }
@@ -1916,6 +1919,7 @@ var A = {
   leg: function (el) { ui.leg = el.dataset.id === 'all' ? 'all' : el.dataset.id; ui.day = null; render(); },
   day: function (el) { ui.day = el.dataset.date; render(); },
   month: function (el) { if (ui.calMode === 'week') { var wd = parseD(ui.calSel); wd.setDate(wd.getDate() + 7 * Number(el.dataset.d)); ui.calSel = ymd(wd); ui.calY = wd.getFullYear(); ui.calM = wd.getMonth(); render(); return; } var m = ui.calM + Number(el.dataset.d), y = ui.calY; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ui.calM = m; ui.calY = y; render(); },
+  pullNow: function (el) { var b = findStop(el.dataset.id); if (!b) return; var m = pullChain(b); ui.sheet = null; commit(m || '당길 여유가 없어요'); },
   pickMove: function (el) {
     var b = findStop(el.dataset.id), a = b && prevStop(b); if (!b || !a) return; var m = el.dataset.m || '';
     var base = 'v2|' + placeOf(a) + ' → ' + placeOf(b), mo = b.moveOpts && b.moveOpts.key === base ? b.moveOpts : null;
