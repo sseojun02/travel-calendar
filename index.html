@@ -149,6 +149,14 @@ input[type=date]::-webkit-calendar-picker-indicator,input[type=time]::-webkit-ca
 .selbar button.del{color:#A32D2D}
 .selbar.off button{opacity:.4}
 .sel-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.mvp{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:15px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:500;color:var(--ink2);font-family:inherit}
+.mvp.warn{background:#FFF7EC;border-color:#F3DDBE;color:#7A4510;font-weight:700}
+.mvp.set{background:var(--soft);border-color:var(--tint);color:#163A5F}
+.mop{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:#fff;text-align:left;font-family:inherit}
+.mop.on{border:2px solid var(--ink);padding:11px 13px}
+.mop-n{flex:1;min-width:0;font-size:15px;font-weight:600;display:flex;flex-direction:column;gap:2px}
+.mop-n small{font-size:12px;font-weight:400;color:var(--muted)}
+.mop-t{font-size:15px;font-weight:700;white-space:nowrap}
 .td{padding:4px 0;overflow:hidden}
 .td-g+.td-g{border-top:1px solid #E2E4E8}
 .td-gh{display:flex;align-items:center;gap:6px;width:100%;border:0;background:transparent;padding:14px 16px 8px;text-align:left}
@@ -515,7 +523,7 @@ var TZS = [['Europe/Paris','파리'],['Europe/London','런던'],['Europe/Rome','
 var CATS = [['sight','관광'],['food','식사'],['cafe','카페'],['shop','쇼핑'],['stay','숙소'],['etc','기타']];
 var SPEND_CATS = ['식사','카페','교통','관광','쇼핑','숙소','기타'];
 var DOW = ['일','월','화','수','목','금','토'];
-var APP_VER = '1203-b';
+var APP_VER = '1203-c';
 var LS_KEY = 'travel-calendar-v1';
 /* 새 버전 알림 */
 function checkUpdate() {
@@ -766,7 +774,7 @@ function histRestore(i) {
   histBase = JSON.stringify(S); ui.sel = null; ui.sheet = null;
   dirty = true; lsSet(); ui.toastUndo = false; toast('되돌렸어요'); render(); scheduleSave(); scheduleMoves();
 }
-function commit(msg, label) { dirty = true; var pushed = histRecord(label || msg); lsSet(); if (msg) { toast(msg); ui.toastUndo = pushed; if (pushed) { clearTimeout(toastTimer); toastTimer = setTimeout(function () { ui.toast = ''; ui.toastUndo = false; render(); }, 4500); } } render(); scheduleSave(); scheduleMoves(); }
+function commit(msg, label) { dirty = true; var pushed = histRecord(label || msg); lsSet(); if (msg) { toast(msg); ui.toastUndo = pushed; if (pushed) { clearTimeout(toastTimer); toastTimer = setTimeout(function () { ui.toast = ''; ui.toastUndo = false; render(); }, 4500); } } render(); scheduleSave(); scheduleMoves(); setTimeout(checkPending, 0); }
 function scheduleSave() { if (!ref) return; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 700); }
 function flush() {
   if (!ref || !S) return;
@@ -974,11 +982,7 @@ function screenTimeline() {
   h += '<div style="display:flex;flex-direction:column">';
   list.forEach(function (s, i) {
     if (showNow && !nowDone && toMin(s.start) != null && toMin(s.start) > nowM) { h += nowLine(lc.hm); nowDone = true; }
-    if (S.settings.move && i > 0 && !isTravelStop(s) && (s.move || placeOf(list[i - 1]) !== placeOf(s))) {
-      var mv = s.move || (moveBusy ? '이동 시간 계산 중…' : '길찾기'), sh2 = gapShort(list[i - 1], s);
-      h += '<div style="display:flex;gap:10px;align-items:center;height:44px"><div style="width:48px"></div><div style="width:14px;align-self:stretch;display:flex;justify-content:center"><div style="border-left:2px dashed #CDD1D8"></div></div>' +
-        '<a href="' + dirUrl(list[i - 1], s) + '" target="_blank" rel="noopener" aria-label="' + esc(list[i - 1].title) + '에서 ' + esc(s.title) + '까지 구글 지도 길찾기" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:15px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:500;color:var(--ink2);text-decoration:none">' + svg(s.move && /도보/.test(s.move) ? I.pin : I.train, 14) + esc(mv) + (s.moveAuto && s.move ? '<span title="자동 계산" aria-label="자동 계산" style="display:inline-flex;color:var(--deep);opacity:.75">' + svg(I.spark, 11, 2) + '</span>' : '') + svg(I.next, 12, 2.2) + '</a>' + (sh2 ? '<span style="font-size:12px;font-weight:700;color:#A35A12">' + sh2 + '분 부족</span>' : '') + '</div>';
-    }
+    if (S.settings.move && i > 0 && !isTravelStop(s) && (s.move || placeOf(list[i - 1]) !== placeOf(s))) h += movePill(list[i - 1], s);
     var dur = (toMin(s.end) != null && toMin(s.start) != null) ? toMin(s.end) - toMin(s.start) : 0;
     var sight = s.cat === 'sight';
     h += '<div style="display:flex;gap:10px">' +
@@ -1037,13 +1041,13 @@ function ttGrid(list, date, lc) {
 }
 /* 부족한 구간 하나를 유연하게 맞추기 */
 function gapSig(prev, cur) { return stopEnd(prev) + '|' + cur.start + '|' + moveMin(cur); }
-function fixGap(id) {
+function fixGap(id, push) {
   var cur = S.stops.filter(function (x) { return x.id === id; })[0]; if (!cur) return '';
   var l = stopsOn(cur.date), i = l.indexOf(cur), prev = l[i - 1]; if (!prev) return '';
   var short = gapShort(prev, cur); if (!short) return '이미 맞아요';
   var pdur = toMin(prev.end) != null ? toMin(prev.end) - toMin(prev.start) : 0;
   // 1) 조금만 모자라면 앞 일정을 살짝 줄이기
-  if (!isFixedStop(prev) && toMin(prev.end) != null && short <= 20 && pdur - short >= Math.max(20, pdur * 0.6)) { prev.end = fromMin(toMin(prev.end) - short); return prev.title + '을(를) ' + short + '분 줄였어요'; }
+  if (!push && !isFixedStop(prev) && toMin(prev.end) != null && short <= 20 && pdur - short >= Math.max(20, pdur * 0.6)) { prev.end = fromMin(toMin(prev.end) - short); return prev.title + '을(를) ' + short + '분 줄였어요'; }
   // 2) 다음 일정이 자유로우면 뒤로 미루고, 뒤 일정도 필요한 만큼만 밀기
   if (!isFixedStop(cur)) {
     for (var k = i; k < l.length; k++) {
@@ -1444,8 +1448,8 @@ function aiPrompt(text) {
     '{"reply":"한국어 한두 문장(무엇을 할지 요약, 친근한 존댓말)","actions":[...]}',
     'actions 항목 종류:',
     '- {"type":"stay","leg":"지역 id(체크인 날짜가 속한 지역)","name":"숙소 이름","address":"구글 지도에서 찾을 주소 또는 \'숙소이름, 도시/동네\'","inDate":"체크인 YYYY-MM-DD","checkin":"HH:MM","outDate":"체크아웃 YYYY-MM-DD","checkout":"HH:MM"}  ← 숙소는 지역마다 하나. 체크인·체크아웃 일정은 앱이 자동으로 만드니 stop으로 따로 넣지 마',
-    '- {"type":"stop","date":"YYYY-MM-DD","start":"HH:MM","end":"HH:MM","title":"장소·할 것(한국어)","place":"짧은 위치 메모","q":"구글 지도 검색어(현지/영문 이름, 도시 포함)","cat":"sight|food|cafe|shop|stay|etc (커피·디저트 가게는 cafe)","booked":"예약 정보","note":"메모"}',
-    '- {"type":"stop_edit","id":"기존일정의 id","date":"...","start":"...","end":"...","title":"...","note":"..."}  ← 바꿀 필드만 넣어',
+    '- {"type":"stop","date":"YYYY-MM-DD","start":"HH:MM","end":"HH:MM","title":"장소·할 것(한국어)","place":"짧은 위치 메모","q":"구글 지도 검색어(현지/영문 이름, 도시 포함)","cat":"sight|food|cafe|shop|stay|etc (커피·디저트 가게는 cafe)","booked":"예약 정보","note":"메모","mode":"이 일정으로 오는 이동 수단을 사용자가 말했을 때만: walk|subway|bus|train|flight|car|taxi"}',
+    '- {"type":"stop_edit","id":"기존일정의 id","date":"...","start":"...","end":"...","title":"...","note":"...","mode":"..."}  ← 바꿀 필드만 넣어. mode는 이 일정으로 오는 이동 수단',
     '- {"type":"delete","target":"stop|todo|booking","id":"기존 항목 id"}',
     '- {"type":"todo","text":"할 일","date":"YYYY-MM-DD 또는 빈 문자열"}',
     '- {"type":"booking","name":"이름","date":"YYYY-MM-DD","time":"HH:MM","kind":"입장권|항공권|투어|기차|기타"}',
@@ -1454,6 +1458,7 @@ function aiPrompt(text) {
     '"둘째 날", "Day 3", "11일", "12월 17일" 같은 표현은 날짜목록으로 정확한 날짜로 바꿔(연도는 여행 기간 기준). 시간은 24시간 HH:MM. "오전 10시"=10:00, "저녁 7시"=19:00.',
     '"아까 그거", "방금 넣은 거"는 이전 대화와 기존일정에서 찾아. 이미 있는 일정을 바꾸라면 stop_edit, 지우라면 delete를 써. id는 앱 상태에 있는 값만 써.',
     '아직 적용 안 된 제안을 고치라고 하면 고친 내용으로 새로 제안해.',
+    '중요: "OO로 이동", "OO 가기", "공항 가는 길", "숙소로 이동"처럼 이동 자체는 일정(stop)으로 만들지 마. 이동 시간은 앱이 일정 사이에 자동으로 계산해. 대신 도착해서 할 일을 일정으로 만들고, 사용자가 수단(기차·비행기·버스·택시·차 등)을 말했으면 그 도착 일정의 mode에 넣어. 도착해서 할 일을 말하지 않았으면 도착지 이름으로 일정을 하나 만들어(예: "워싱턴 D.C. 도착"). 도착 시각을 모르면 start를 빈 문자열로 둬 — 앱이 앞 일정 끝 + 이동시간으로 채워. 단, 출발 시각이 정해진 기차·비행기 편(편명·예약·정확한 출발 시각)을 말하면 그건 일정으로 넣어도 돼.',
     '앱에 넣을 내용이 아니거나 모호하면 actions는 []로 두고 reply에 짧게 되물어. 여행 관련 가벼운 질문이면 reply로 짧게 답해도 돼.',
     '사용자: ' + text
   ].filter(Boolean).join('\n');
@@ -1489,18 +1494,77 @@ function aiCall(text) {
 function placeOf(s) { var c = legFor(s.date).city || ''; return (s.q || [s.title.replace(/^(체크인|체크아웃) · /, ''), s.place].filter(Boolean).join(' ')) + (s.q ? '' : (c ? ', ' + c : '')); }
 function dirUrl(a, b) { return 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(placeOf(a)) + '&destination=' + encodeURIComponent(placeOf(b)) + '&travelmode=transit'; }
 var moveBusy = false, moveTimer = null, moveFailAt = 0;
+var MODES = [['', '자동 (AI 추천)', 'transit'], ['walk', '도보', 'walking'], ['subway', '지하철·대중교통', 'transit'], ['bus', '버스', 'transit'], ['train', '기차', 'transit'], ['flight', '비행기', 'driving'], ['car', '차·렌터카', 'driving'], ['taxi', '택시·우버', 'driving']];
+function modeName(m) { for (var i = 0; i < MODES.length; i++) if (MODES[i][0] === m) return MODES[i][1]; return ''; }
+function normMode(v) { v = String(v || '').toLowerCase(); if (!v) return null; if (/walk|도보|걸/.test(v)) return 'walk'; if (/flight|plane|비행|항공/.test(v)) return 'flight'; if (/train|amtrak|rail|기차|ktx|열차/.test(v)) return 'train'; if (/bus|버스/.test(v)) return 'bus'; if (/taxi|uber|lyft|택시|우버/.test(v)) return 'taxi'; if (/car|drive|렌터|운전|자가용|차/.test(v)) return 'car'; if (/subway|metro|transit|지하철|대중|메트로|전철/.test(v)) return 'subway'; return null; }
+function fmtMin(min) { return min >= 60 ? Math.floor(min / 60) + '시간' + (min % 60 ? ' ' + (min % 60) + '분' : '') : min + '분'; }
+function moveFar(s) { return !s.moveMode && s.moveAuto && moveMin(s) >= 75; }
+function pairKey(a, b) { return 'v2|' + placeOf(a) + ' → ' + placeOf(b) + (b.moveMode ? '|' + b.moveMode : ''); }
+function prevStop(b) { var L = stopsOn(b.date), i = L.indexOf(b); return i > 0 ? L[i - 1] : null; }
+function moveKnown(a, b) { return placeOf(a) === placeOf(b) || isTravelStop(b) || (b.move && !b.moveAuto) || (b.moveAuto && b.moveKey === pairKey(a, b)); }
+// 시작 시간 비워둔 일정 채우기 + 이동시간 부족하면 바꿀지 묻기
+function checkPending() {
+  if (!S) return;
+  var msg = '', ask = null;
+  S.stops.forEach(function (b) {
+    if (!b.autoStart && !b.checkGap) return;
+    var a = prevStop(b);
+    if (!a) { delete b.autoStart; delete b.checkGap; return; }
+    if (!moveKnown(a, b)) return;            // 아직 이동시간 계산 중
+    if (b.autoStart) {
+      delete b.autoStart;
+      if (!b.start && stopEnd(a) != null) {
+        var st = stopEnd(a) + (isTravelStop(b) ? 0 : moveMin(b)), dur = toMin(b.end) != null && toMin(b._s0) != null ? toMin(b.end) - toMin(b._s0) : null;
+        b.start = fromMin(st); b.startAuto = true; msg = b.title + ' 시작을 ' + b.start + '로 채웠어요 (이동 ' + fmtMin(moveMin(b) || 0) + ' 반영)';
+        if (toMin(b.end) != null && toMin(b.end) <= st) b.end = '';
+      }
+    }
+    if (b.checkGap) { delete b.checkGap; if (gapShort(a, b) > 0) { if (b.startAuto && stopEnd(a) != null) { var ns = stopEnd(a) + moveMin(b), d0 = toMin(b.end) != null ? toMin(b.end) - toMin(b.start) : null; b.start = fromMin(ns); if (d0 != null) b.end = fromMin(ns + d0); msg = b.title + ' 시작을 ' + b.start + '로 다시 맞췄어요'; } else if (!ask) ask = b.id; } }
+  });
+  if (msg || ask) {
+    if (ask && !ui.sheet) ui.sheet = {type: 'gap', id: ask, asked: true};
+    commit(msg || null, msg ? '도착 시간 자동 채우기' : null);
+  }
+}
+var optsBusy = {};
+function fetchMoveOpts(id) {
+  var b = findStop(id), a = b && prevStop(b); if (!a || optsBusy[id]) return;
+  var base = 'v2|' + placeOf(a) + ' → ' + placeOf(b);
+  if (b.moveOpts && b.moveOpts.key === base) return;
+  optsBusy[id] = true;
+  var prompt = ['너는 여행 동선 도우미야. 아래 구간을 수단별로 이동할 때 걸리는 시간을 추정해.',
+    '시간(min)은 문 앞에서 문 앞까지야: 역·정류장·공항까지 가는 시간, 평균 대기, 탑승, 환승, 내려서 걷기를 모두 더해. 비행기는 공항까지 이동 + 수속·보안검색(국내선 약 90분) + 비행 + 도착 후 시내 이동까지 포함. 30·60처럼 뭉뚱그리지 말고 정수 분으로.',
+    '현실적으로 안 되는 수단은 빼(예: 걸어서 2시간 넘으면 walk 제외, 같은 도시 안이면 flight·train 제외). line에는 대표 노선이나 짧은 설명(예: "Amtrak Northeast Regional", "7호선", "I-95")을 써.',
+    '반드시 JSON 하나만: {"km":숫자,"best":"walk|subway|bus|train|flight|car|taxi","opts":[{"mode":"walk|subway|bus|train|flight|car|taxi","min":정수,"line":"..."}]}',
+    '구간: [' + (legFor(b.date).country || '') + ' ' + (legFor(b.date).city || '') + '] ' + placeOf(a) + ' → ' + placeOf(b)].join('\n');
+  aiRaw(prompt, ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'], 45000).then(function (o) {
+    optsBusy[id] = false;
+    var cur = findStop(id); if (!cur) return;
+    var opts = (Array.isArray(o.opts) ? o.opts : []).map(function (x) { var m = normMode(x.mode), min = Math.round(Number(x.min)); return m && min > 0 && min < 2000 ? {m: m, min: min, line: String(x.line || '').slice(0, 40)} : null; }).filter(Boolean);
+    cur.moveOpts = {key: base, km: Math.round(Number(o.km) || 0), best: normMode(o.best) || '', opts: opts};
+    dirty = true; histBase = JSON.stringify(S); lsSet(); render(); scheduleSave();
+  }, function () { optsBusy[id] = false; var cur = findStop(id); if (cur) cur.moveOptsErr = Date.now(); render(); });
+}
+function movePill(a, s) {
+  var far = moveFar(s), mv = s.move || (moveBusy ? '이동 시간 계산 중…' : '이동 수단 정하기'), sh2 = gapShort(a, s);
+  var ic = s.moveMode === 'walk' || (!s.moveMode && /도보/.test(s.move || '')) ? I.pin : s.moveMode === 'flight' ? I.plane : I.train;
+  return '<div style="display:flex;gap:10px;align-items:center;min-height:44px"><div style="width:48px"></div><div style="width:14px;align-self:stretch;display:flex;justify-content:center"><div style="border-left:2px dashed #CDD1D8"></div></div>' +
+    '<button type="button" class="mvp' + (far ? ' warn' : s.moveMode ? ' set' : '') + '" data-act="sheet" data-type="move" data-id="' + s.id + '" aria-label="' + esc(a.title) + '에서 ' + esc(s.title) + '까지 이동 수단 고르기">' +
+    (far ? svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>', 14, 2.2) + '먼 거리 · 이동 수단 정하기' : svg(ic, 14) + esc(mv) + (s.moveAuto && s.move && !s.moveMode ? '<span title="자동 계산" style="display:inline-flex;color:var(--deep);opacity:.75">' + svg(I.spark, 11, 2) + '</span>' : '')) + svg(I.next, 12, 2.2) + '</button>' +
+    (sh2 ? '<button type="button" data-act="sheet" data-type="gap" data-id="' + s.id + '" style="border:0;background:transparent;padding:4px;font-size:12px;font-weight:700;color:#A35A12;font-family:inherit">' + sh2 + '분 부족</button>' : '') + '</div>';
+}
 function movePairs() {
   var out = [], days = {};
   S.stops.forEach(function (s) { days[s.date] = 1; });
   Object.keys(days).forEach(function (d) {
     var list = stopsOn(d);
     for (var i = 1; i < list.length; i++) {
-      var a = list[i - 1], b = list[i], key = 'v2|' + placeOf(a) + ' → ' + placeOf(b);
+      var a = list[i - 1], b = list[i], key = pairKey(a, b);
       if (b.move && !b.moveAuto) continue;                 // 직접 적은 건 그대로
       if (isTravelStop(b)) { if (b.moveAuto && b.move) { b.move = ''; b.moveKey = key; } continue; } // '이동' 일정 자체가 이동 시간
       if (b.moveAuto && b.moveKey === key) continue;      // 이미 계산됨
       if (placeOf(a) === placeOf(b)) { if (b.moveAuto || !b.move) { b.move = ''; b.moveAuto = true; b.moveKey = key; } continue; }
-      out.push({stop: b, from: placeOf(a), to: placeOf(b), key: key, city: legFor(d).city || '', country: legFor(d).country || ''});
+      out.push({stop: b, mode: b.moveMode || '', from: placeOf(a), to: placeOf(b), key: key, city: legFor(d).city || '', country: legFor(d).country || ''});
     }
   });
   return out.slice(0, 15);
@@ -1522,7 +1586,7 @@ function runMoves() {
     '시간(min)은 출발지 문 앞에서 도착지 문 앞까지 실제로 걸리는 시간이야: 역·정류장까지 걷기 + 평균 대기 + 탑승 + 환승 + 내려서 걷기를 모두 더해. 30·60·90처럼 뭉뚱그려 반올림하지 말고 계산한 그대로 정수 분으로 써(예: 23, 47, 82). 애매하면 짧게 말고 넉넉한 쪽으로.',
     '반드시 JSON 하나만: {"moves":[{"i":번호,"mode":"도보|지하철|버스|트램|기차|페리|택시","line":"","min":숫자}]}',
     '구간:',
-    pairs.map(function (p, i) { return i + '. [' + p.country + ' ' + p.city + '] ' + p.from + ' → ' + p.to; }).join('\n')
+    pairs.map(function (p, i) { return i + '. [' + p.country + ' ' + p.city + '] ' + p.from + ' → ' + p.to + (p.mode ? '  (수단 고정: ' + modeName(p.mode) + ' — 반드시 이 수단으로 계산)' : ''); }).join('\n')
   ].join('\n');
   aiRaw(prompt, ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'], 45000).then(function (o) {
     var arr = Array.isArray(o.moves) ? o.moves : [];
@@ -1533,10 +1597,12 @@ function runMoves() {
       var cur = S.stops.filter(function (x) { return x.id === p.stop.id; })[0]; if (!cur) return;
       p.stop = cur;
       if (p.stop.move && !p.stop.moveAuto) return;
-      p.stop.move = (line && mode !== '도보' ? line : mode) + ' · 약 ' + (min >= 60 ? Math.floor(min / 60) + '시간' + (min % 60 ? ' ' + (min % 60) + '분' : '') : min + '분');
+      if (p.stop.moveMode) mode = modeName(p.stop.moveMode).split('·')[0];
+      p.stop.move = (line && mode !== '도보' ? line : mode) + ' · 약 ' + fmtMin(min);
       p.stop.moveAuto = true; p.stop.moveKey = p.key;
     });
     moveBusy = false; dirty = true; histBase = JSON.stringify(S); lsSet(); render(); scheduleSave();
+    setTimeout(checkPending, 0);
     if (movePairs().length && arr.length) scheduleMoves(3000); else if (movePairs().length) moveFailAt = Date.now();
   }, function (e) { try { console.warn('[move]', e); } catch (x) {} moveBusy = false; moveFailAt = Date.now(); render(); });
 }
@@ -1575,7 +1641,7 @@ function aiApply(msg) {
       var d = okD(x.date) || ui.day || S.trip.start, cat = /^(sight|food|cafe|shop|stay|etc)$/.test(x.cat) ? x.cat : 'sight';
       var dupe = S.stops.some(function (y) { return y.date === d && (y.start || '') === okT(x.start) && y.title === str(x.title); });
       if (dupe) { lastDay = d; return; }
-      S.stops.push({id: nid(), date: d, start: okT(x.start), end: okT(x.end), title: str(x.title), place: str(x.place), q: str(x.q), cat: cat, booked: str(x.booked), move: '', note: str(x.note)});
+      S.stops.push({id: nid(), date: d, start: okT(x.start), end: okT(x.end), title: str(x.title), place: str(x.place), q: str(x.q), cat: cat, booked: str(x.booked), move: '', note: str(x.note), moveMode: normMode(x.mode) || '', autoStart: !okT(x.start)});
       lastDay = d; n++;
     }
     else if (x.type === 'stop_edit') {
@@ -1584,6 +1650,7 @@ function aiApply(msg) {
       if (okT(x.start)) o.start = okT(x.start);
       if (okT(x.end)) o.end = okT(x.end);
       ['title', 'place', 'q', 'booked', 'note'].forEach(function (k) { if (str(x[k])) o[k] = str(x[k]); });
+      if (normMode(x.mode)) { o.moveMode = normMode(x.mode); o.moveAuto = true; o.moveKey = ''; o.move = ''; }
       lastDay = o.date; n++;
     }
     else if (x.type === 'delete') {
@@ -1691,6 +1758,25 @@ function sheetHtml() {
   } else if (sh.type === 'memo') {
     var mm = sh.id && S.memos.filter(function (x) { return x.id === sh.id; })[0];
     body = '<h3>' + (mm ? '메모' : '빠른 메모') + '</h3><div><label class="flabel" for="m-text">내용</label><textarea id="m-text" name="text" class="field" rows="5" placeholder="급하게 적을 것">' + esc(mm ? mm.text : '') + '</textarea></div>' + sheetButtons(!!mm);
+  } else if (sh.type === 'move') {
+    var mb = findStop(sh.id), ma = mb && prevStop(mb);
+    if (!mb || !ma) body = '<h3>이동</h3><div class="card empty">앞 일정이 없어요</div><button type="button" class="btn soft" data-act="closeSheet">닫기</button>';
+    else {
+      var mbase = 'v2|' + placeOf(ma) + ' → ' + placeOf(mb), mo = mb.moveOpts && mb.moveOpts.key === mbase ? mb.moveOpts : null;
+      if (!mo && !optsBusy[mb.id] && !(mb.moveOptsErr && Date.now() - mb.moveOptsErr < 20000)) setTimeout(function () { fetchMoveOpts(mb.id); }, 0);
+      var optOf = function (m) { return mo ? mo.opts.filter(function (o) { return o.m === m; })[0] : null; };
+      var rows = MODES.filter(function (m) { return !m[0] || !mo || optOf(m[0]) || mb.moveMode === m[0]; }).map(function (m) {
+        var o = m[0] ? optOf(m[0]) : (mo && mo.best ? optOf(mo.best) : null), on = (mb.moveMode || '') === m[0];
+        var tm = o ? fmtMin(o.min) : (mo ? '' : (optsBusy[mb.id] ? '…' : ''));
+        var sub = m[0] ? (o && o.line ? o.line : '') : '가까우면 도보, 아니면 AI가 골라요' + (o ? ' · 지금 추천: ' + modeName(o.m) : '');
+        return '<button type="button" class="mop' + (on ? ' on' : '') + '" data-act="pickMove" data-id="' + mb.id + '" data-m="' + m[0] + '"><span class="mop-n">' + m[1] + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span><span class="mop-t num">' + tm + '</span></button>';
+      }).join('');
+      var cur = MODES.filter(function (m) { return m[0] === (mb.moveMode || ''); })[0] || MODES[0];
+      body = '<h3>' + esc(ma.title) + ' → ' + esc(mb.title) + '</h3><p style="margin:-6px 0 0;font-size:12px;color:var(--muted);line-height:1.5">' + (mo && mo.km ? '약 ' + mo.km + 'km · ' : '') + (optsBusy[mb.id] ? '수단별 예상 시간 계산 중…' : '고르면 이 시간으로 일정 사이를 계산해요') + '</p>' +
+        '<div style="display:flex;flex-direction:column;gap:8px">' + rows + '</div>' +
+        '<p style="margin:0;font-size:11px;color:var(--muted);line-height:1.5">예상 시간은 문 앞에서 문 앞까지예요. 기차·비행기는 역·공항까지 가는 시간과 대기, 수속까지 포함해요.</p>' +
+        '<div style="display:flex;gap:8px"><a class="btn soft" style="flex:1;display:flex;align-items:center;justify-content:center;text-decoration:none" href="https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(placeOf(ma)) + '&destination=' + encodeURIComponent(placeOf(mb)) + '&travelmode=' + cur[2] + '" target="_blank" rel="noopener">구글 지도로 길 보기</a><button type="button" class="btn soft" data-act="closeSheet" style="flex:1">닫기</button></div>';
+    }
   } else if (sh.type === 'hist') {
     body = '<h3>변경 기록</h3><p style="margin:0;font-size:13px;color:var(--muted);line-height:1.5">바꾸기 직전 상태로 돌아가요. 되돌린 것도 기록에 남아서 다시 되돌릴 수 있어요.</p>' +
       (H.length ? '<div class="card list" style="padding:0 14px;max-height:52vh;overflow:auto">' + H.map(function (e, i) {
@@ -1707,10 +1793,11 @@ function sheetHtml() {
     body = '<h3>선택한 ' + selIds().length + '개 형광펜</h3><div class="sel-grid">' + HL.map(function (c) { return '<button type="button" class="btn soft" data-act="selColor" data-c="' + c[0] + '" style="background:' + c[2] + ';color:' + c[3] + ';border:1px solid ' + (c[0] ? 'transparent' : 'var(--line)') + '">' + c[1] + '</button>'; }).join('') + '</div><button type="button" class="btn soft" data-act="closeSheet">취소</button>';
   } else if (sh.type === 'gap') {
     var gc = S.stops.filter(function (x) { return x.id === sh.id; })[0], gl = gc ? stopsOn(gc.date) : [], gp = gc ? gl[gl.indexOf(gc) - 1] : null, gs = gc && gp ? gapShort(gp, gc) : 0;
-    body = '<h3>이동 시간이 ' + gs + '분 부족해요</h3>' + (gc && gp ? '<p style="margin:-4px 0 0;font-size:14px;line-height:1.6;color:var(--ink2)"><b>' + esc(gp.title) + '</b>' + (gp.end ? '(' + gp.end + ' 끝)' : '') + '에서 <b>' + esc(gc.title) + '</b>(' + gc.start + ' 시작)까지 ' + esc(gc.move) + ' 걸려요.</p>' : '') +
-      '<button type="button" class="btn" data-act="fixGap" data-id="' + esc(sh.id) + '">알아서 맞추기</button>' +
+    var sug = gc && gp && stopEnd(gp) != null ? fromMin(stopEnd(gp) + moveMin(gc)) : '';
+    body = '<h3>이동 시간이 ' + gs + '분 부족해요</h3>' + (sh.asked && sug ? '<p style="margin:-4px 0 0;font-size:15px;line-height:1.6;color:var(--ink)">적은 시간은 이동시간을 고려하지 않은 것 같아요. <b>' + esc(gc.title) + '</b> 시작을 <b class="num">' + sug + '</b>로 바꿀까요?</p>' : '') + (gc && gp ? '<p style="margin:-4px 0 0;font-size:14px;line-height:1.6;color:var(--ink2)"><b>' + esc(gp.title) + '</b>' + (gp.end ? '(' + gp.end + ' 끝)' : '') + '에서 <b>' + esc(gc.title) + '</b>(' + gc.start + ' 시작)까지 ' + esc(gc.move) + ' 걸려요.</p>' : '') +
+      '<button type="button" class="btn" data-act="fixGap" data-id="' + esc(sh.id) + '"' + (sh.asked && sug ? ' data-push="1"' : '') + '>' + (sh.asked && sug ? sug + '로 바꾸기 (뒤 일정도 맞춰요)' : '알아서 맞추기') + '</button>' +
       '<p style="margin:-6px 0 0 4px;font-size:12px;color:var(--muted)">조금 모자라면 앞 일정을 살짝 줄이고, 아니면 다음 일정부터 뒤로 미뤄요. 예약된 일정은 그대로 둬요.</p>' +
-      '<button type="button" class="btn soft" data-act="ignoreGap" data-id="' + esc(sh.id) + '">상관없음</button>' +
+      '<button type="button" class="btn soft" data-act="ignoreGap" data-id="' + esc(sh.id) + '">' + (sh.asked ? '내가 적은 시간 그대로' : '상관없음') + '</button>' +
       (gc && gp ? '<a class="btn soft" href="' + dirUrl(gp, gc) + '" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;text-decoration:none">구글 지도로 길 보기</a>' : '');
   } else if (sh.type === 'ai') {
     body = aiSheet();
@@ -1805,6 +1892,16 @@ var A = {
   leg: function (el) { ui.leg = el.dataset.id === 'all' ? 'all' : el.dataset.id; ui.day = null; render(); },
   day: function (el) { ui.day = el.dataset.date; render(); },
   month: function (el) { if (ui.calMode === 'week') { var wd = parseD(ui.calSel); wd.setDate(wd.getDate() + 7 * Number(el.dataset.d)); ui.calSel = ymd(wd); ui.calY = wd.getFullYear(); ui.calM = wd.getMonth(); render(); return; } var m = ui.calM + Number(el.dataset.d), y = ui.calY; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ui.calM = m; ui.calY = y; render(); },
+  pickMove: function (el) {
+    var b = findStop(el.dataset.id), a = b && prevStop(b); if (!b || !a) return; var m = el.dataset.m || '';
+    var base = 'v2|' + placeOf(a) + ' → ' + placeOf(b), mo = b.moveOpts && b.moveOpts.key === base ? b.moveOpts : null;
+    var o = mo && m ? mo.opts.filter(function (x) { return x.m === m; })[0] : null;
+    b.moveMode = m; b.checkGap = true;
+    if (!m) { b.moveAuto = true; b.moveKey = ''; b.move = ''; }
+    else if (o) { b.move = (o.line && m !== 'walk' && m !== 'taxi' && m !== 'car' ? o.line : modeName(m).split('·')[0]) + ' · 약 ' + fmtMin(o.min); b.moveAuto = true; b.moveKey = base + '|' + m; }
+    else { b.move = ''; b.moveAuto = true; b.moveKey = ''; }
+    ui.sheet = null; commit(m ? '이동 수단을 ' + modeName(m) + '(으)로 정했어요' : '이동 수단을 자동으로 돌렸어요');
+  },
   undo: function () { if (H.length) histRestore(0); },
   histRestore: function (el) { histRestore(+el.dataset.i); },
   selStart: function (el) { ui.sel = {date: ui.day, ids: {}}; if (el.dataset.id) ui.sel.ids[el.dataset.id] = 1; render(); },
@@ -1847,7 +1944,7 @@ var A = {
     JSON.parse(u.snap).forEach(function (a) { var x = S.stops.filter(function (y) { return y.id === a[0]; })[0]; if (x) { x.start = a[1]; x.end = a[2]; } });
     ui.adjUndo = null; commit('되돌렸어요');
   },
-  fixGap: function (el) { var msg = fixGap(el.dataset.id); ui.sheet = null; commit(msg || '자동으로 맞출 수 없어요. 시간을 직접 옮겨 주세요'); },
+  fixGap: function (el) { var msg = fixGap(el.dataset.id, el.dataset.push === '1'); ui.sheet = null; commit(msg || '자동으로 맞출 수 없어요. 시간을 직접 옮겨 주세요'); },
   ignoreGap: function (el) { var c = S.stops.filter(function (x) { return x.id === el.dataset.id; })[0]; if (c) { var l = stopsOn(c.date), p = l[l.indexOf(c) - 1]; if (p) c.shortOk = stopEnd(p) + '|' + c.start + '|' + moveMin(c); } ui.sheet = null; commit('이 구간은 표시하지 않을게요'); },
   memoDel: function (el) { var m = S.memos.filter(function (x) { return x.id === el.dataset.id; })[0]; if (!m) return; ui.memoUndo = {m: m, i: S.memos.indexOf(m)}; S.memos = S.memos.filter(function (x) { return x !== m; }); commit('메모를 지웠어요'); },
   memoPin: function (el) { var m = S.memos.filter(function (x) { return x.id === el.dataset.id; })[0]; if (m) { m.pin = !m.pin; commit(m.pin ? '맨 위에 고정했어요' : '고정을 풀었어요'); } },
@@ -1922,7 +2019,7 @@ document.addEventListener('submit', function (e) {
     if (sh.type === 'stop') {
       if (!v.title) { showErr('sheet-err', '장소나 할 것을 적어 주세요'); return; }
       if (v.start && v.end && v.end < v.start) { showErr('sheet-err', '끝나는 시간이 시작보다 빨라요'); return; }
-      var rec = {date: v.date, start: v.start, end: v.end, title: v.title, place: v.place, q: v.q, cat: v.cat || 'sight', booked: v.booked, move: v.move, note: v.note, color: v.color || ''};
+      var rec = {date: v.date, start: v.start, end: v.end, title: v.title, place: v.place, q: v.q, cat: v.cat || 'sight', booked: v.booked, move: v.move, note: v.note, color: v.color || '', autoStart: !v.start, checkGap: !!v.start, startAuto: false};
       if (sh.id) { var s = S.stops.filter(function (x) { return x.id === sh.id; })[0]; if (s) { if (!v.move) { rec.moveAuto = false; rec.moveKey = ''; } else if (v.move !== s.move) { rec.moveAuto = false; } Object.assign(s, rec); } }
       else S.stops.push(Object.assign({id: nid()}, rec));
       ui.day = v.date;
