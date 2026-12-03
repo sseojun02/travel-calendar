@@ -523,7 +523,7 @@ var TZS = [['Europe/Paris','파리'],['Europe/London','런던'],['Europe/Rome','
 var CATS = [['sight','관광'],['food','식사'],['cafe','카페'],['shop','쇼핑'],['stay','숙소'],['etc','기타']];
 var SPEND_CATS = ['식사','카페','교통','관광','쇼핑','숙소','기타'];
 var DOW = ['일','월','화','수','목','금','토'];
-var APP_VER = '1203-c';
+var APP_VER = '1203-d';
 var LS_KEY = 'travel-calendar-v1';
 /* 새 버전 알림 */
 function checkUpdate() {
@@ -572,8 +572,10 @@ function parseD(s) { var p = String(s).split('-').map(Number); return new Date(p
 function fmtD(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function addDays(s, n) { var d = parseD(s); d.setDate(d.getDate() + n); return fmtD(d); }
 function mdDow(s) { var d = parseD(s); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + DOW[d.getDay()]; }
-function toMin(t) { if (!t) return null; var p = t.split(':').map(Number); return p[0] * 60 + p[1]; }
-function fromMin(m) { m = Math.max(0, Math.min(23 * 60 + 59, Math.round(m))); return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
+var DAY_CUT = 5 * 60; // 새벽 5시 전 시간은 그날 밤(다음날 새벽)으로 봐요
+function toMin(t) { if (!t) return null; var p = String(t).split(':').map(Number); if (isNaN(p[0])) return null; var m = p[0] * 60 + (p[1] || 0); return m < DAY_CUT ? m + 1440 : m; }
+function tripDate(lc) { if (lc && lc.hm && toMin(lc.hm) >= 1440) { var d = parseD(lc.date); d.setDate(d.getDate() - 1); return ymd(d); } return lc ? lc.date : ''; }
+function fromMin(m) { m = Math.max(DAY_CUT, Math.min(1440 + DAY_CUT - 1, Math.round(m))); return pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60); }
 function moveMin(s) { var t = String(s.move || ''), h = t.match(/(\d+)\s*시간/), m = t.match(/(\d+)\s*분/); return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0); }
 function isTravelStop(s) { return /이동|→|돌아오기|가는 길/.test(s.title || ''); }
 function isFixedStop(s) { return !!(s.booked || s.auto); }
@@ -744,7 +746,7 @@ function stayCard(leg, withCity) {
     '<a href="' + mapUrl(stay.address || (stay.name + ' ' + (leg.city || ''))) + '" target="_blank" rel="noopener" aria-label="숙소 위치 구글 지도에서 열기" style="display:inline-flex;align-items:center;gap:5px;height:36px;padding:0 13px;border-radius:18px;background:var(--ink);color:#fff;font-size:12px;font-weight:700;flex-shrink:0;text-decoration:none">' + svg(I.map, 14) + '지도</a></div>';
 }
 function dayLabel(date) { var t = tripDays().filter(function (x) { return x.date === date; })[0]; return t ? t.label : ''; }
-function stopsOn(date) { return S.stops.filter(function (s) { return s.date === date; }).sort(function (a, b) { return (a.start || '99').localeCompare(b.start || '99'); }); }
+function stopsOn(date) { return S.stops.filter(function (s) { return s.date === date; }).sort(function (a, b) { var x = toMin(a.start), y = toMin(b.start); return (x == null ? 9999 : x) - (y == null ? 9999 : y); }); }
 function todosOn(date) { return S.todos.filter(function (t) { return t.date === date; }); }
 function dday() {
   var today = nowIn(S.trip.homeTz || 'Asia/Seoul').date;
@@ -949,6 +951,7 @@ function screenTimeline() {
   if (!days.length) days = tripDays();
   if (!ui.day || !days.some(function (d) { return d.date === ui.day; })) {
     var today = nowIn(autoLeg().tz).date;
+    today = tripDate(nowIn(autoLeg().tz)) || today;
     ui.day = days.some(function (d) { return d.date === today; }) ? today : days[0].date;
   }
   var date = ui.day, list = stopsOn(date), todos = todosOn(date);
@@ -978,7 +981,7 @@ function screenTimeline() {
   var view = S.settings.tlView || 'grid';
   h += '<div style="display:flex;justify-content:space-between;align-items:center"><div class="seg2" role="tablist" aria-label="보기 방식"><button role="tab" aria-selected="' + (view === 'grid') + '" class="' + (view === 'grid' ? 'on' : '') + '" data-act="tlView" data-v="grid">시간표</button><button role="tab" aria-selected="' + (view === 'list') + '" class="' + (view === 'list' ? 'on' : '') + '" data-act="tlView" data-v="list">목록</button></div>' + '<span style="display:flex;align-items:center;gap:10px">' + (view === 'grid' ? '<span style="font-size:11px;color:var(--muted)">꾹 눌러 옮기기</span>' : '<span style="font-size:11px;color:var(--muted)">꾹 눌러 여러 개 선택</span>') + '<button class="btn soft" data-act="selStart" style="height:32px;padding:0 14px;font-size:12px">선택</button></span></div>';
   if (view === 'grid') return h + ttGrid(list, date, lc);
-  var showNow = lc.date === date, nowM = toMin(lc.hm), nowDone = false;
+  var showNow = tripDate(lc) === date, nowM = toMin(lc.hm), nowDone = false;
   h += '<div style="display:flex;flex-direction:column">';
   list.forEach(function (s, i) {
     if (showNow && !nowDone && toMin(s.start) != null && toMin(s.start) > nowM) { h += nowLine(lc.hm); nowDone = true; }
@@ -1006,7 +1009,7 @@ function ttGrid(list, date, lc) {
   var timed = list.filter(function (s) { return toMin(s.start) != null; }), untimed = list.filter(function (s) { return toMin(s.start) == null; });
   var first = timed.length ? Math.min.apply(null, timed.map(function (s) { return toMin(s.start); })) : 9 * 60;
   var last = timed.length ? Math.max.apply(null, timed.map(function (s) { return Math.max(stopEnd(s) || 0, toMin(s.start) + 30); })) : 18 * 60;
-  var h0 = Math.max(0, Math.floor(first / 60) - (first % 60 < 15 ? 1 : 0)), h1 = Math.min(24, Math.ceil(last / 60) + 1);
+  var h0 = Math.max(0, Math.floor(first / 60) - (first % 60 < 15 ? 1 : 0)), h1 = Math.min(29, Math.ceil(last / 60) + 1);
   var base = h0 * 60, y = function (m) { return Math.round((m - base) * TT_PPM); };
   var H = (h1 - h0) * 60 * TT_PPM;
   var out = '<div class="tt" id="tt" data-base="' + base + '" data-date="' + date + '" style="height:' + (H + 20) + 'px"><div class="tt-rail"></div>';
@@ -1034,7 +1037,7 @@ function ttGrid(list, date, lc) {
       (s.end ? '<span class="grip" aria-hidden="true"' + (ink ? ' style="background:rgba(255,255,255,.35)"' : '') + '></span>' : '') + '</div>';
   });
   // 시간표에는 이동 시간을 표시하지 않아요 (목록 보기에서만 보여요)
-  if (lc.date === date) { var nm = toMin(lc.hm); if (nm >= base && nm <= h1 * 60) out += '<div class="tt-now" style="top:' + y(nm) + 'px"></div>'; }
+  if (tripDate(lc) === date) { var nm = toMin(lc.hm); if (nm >= base && nm <= h1 * 60) out += '<div class="tt-now" style="top:' + y(nm) + 'px"></div>'; }
   out += '</div>';
   if (untimed.length) out += '<div style="display:flex;flex-direction:column;gap:8px"><span class="flabel">시간 미정</span>' + untimed.map(function (s) { return '<button class="card" data-act="sheet" data-type="stop" data-id="' + s.id + '" style="padding:12px 14px;text-align:left;font-size:14px;font-weight:700;border-radius:16px">' + esc(s.title) + '</button>'; }).join('') + '</div>';
   return out;
@@ -1082,8 +1085,8 @@ function ttMove(x, y) {
   var d = ttDrag; if (!d) return false;
   if (!d.active) { if (Math.abs(y - d.y0) > 10 || Math.abs(x - d.x0) > 10) { clearTimeout(d.timer); ttDrag = null; } return false; }
   var dm = ttMinFromY(y - d.y0);
-  if (d.mode === 'move') { dm = Math.max(-d.a, Math.min(24 * 60 - 5 - d.b, dm)); d.el.style.top = (d.top0 + dm * TT_PPM) + 'px'; }
-  else { dm = Math.max(10 - (d.b - d.a), Math.min(24 * 60 - 1 - d.b, dm)); d.el.style.height = Math.max(52, d.h0 + dm * TT_PPM) + 'px'; }
+  if (d.mode === 'move') { dm = Math.max(DAY_CUT - d.a, Math.min(1440 + DAY_CUT - 5 - d.b, dm)); d.el.style.top = (d.top0 + dm * TT_PPM) + 'px'; }
+  else { dm = Math.max(10 - (d.b - d.a), Math.min(1440 + DAY_CUT - 1 - d.b, dm)); d.el.style.height = Math.max(52, d.h0 + dm * TT_PPM) + 'px'; }
   d.delta = dm;
   var lab = d.el.querySelector('.tt-time'), na = d.mode === 'move' ? d.a + dm : d.a, nb = d.b + dm;
   if (lab) lab.textContent = fromMin(na) + (d.s.end ? ' – ' + fromMin(nb) : '');
@@ -1455,6 +1458,7 @@ function aiPrompt(text) {
     '- {"type":"booking","name":"이름","date":"YYYY-MM-DD","time":"HH:MM","kind":"입장권|항공권|투어|기차|기타"}',
     '- {"type":"spend","amt":숫자,"cur":"통화코드(기본 ' + curLeg().currency + ')","cat":"' + SPEND_CATS.join('|') + '","memo":"메모"}',
     '규칙: 사용자가 말한 것만 해. 모르는 값은 빈 문자열. 주소를 지어내지 말고 모르면 \'숙소이름, 도시\'로 써.',
+    '새벽 0시~4시 59분 시간은 그 날 밤(다음날 새벽)으로 그 날짜에 넣어. 예: 12월 24일 밤 1시까지 파티면 date는 12-24, end는 01:00.',
     '"둘째 날", "Day 3", "11일", "12월 17일" 같은 표현은 날짜목록으로 정확한 날짜로 바꿔(연도는 여행 기간 기준). 시간은 24시간 HH:MM. "오전 10시"=10:00, "저녁 7시"=19:00.',
     '"아까 그거", "방금 넣은 거"는 이전 대화와 기존일정에서 찾아. 이미 있는 일정을 바꾸라면 stop_edit, 지우라면 delete를 써. id는 앱 상태에 있는 값만 써.',
     '아직 적용 안 된 제안을 고치라고 하면 고친 내용으로 새로 제안해.',
@@ -1910,7 +1914,7 @@ var A = {
   selAll: function () { if (!ui.sel) return; var L = stopsOn(ui.sel.date), all = L.every(function (s) { return ui.sel.ids[s.id]; }); ui.sel.ids = {}; if (!all) L.forEach(function (s) { ui.sel.ids[s.id] = 1; }); render(); },
   selDel: function () { var ids = selIds(); if (!ids.length) return; S.stops = S.stops.filter(function (s) { return !ui.sel.ids[s.id]; }); ui.sel = null; commit('일정 ' + ids.length + '개를 지웠어요'); },
   selSheet: function (el) { if (!selIds().length) { toast('먼저 일정을 골라 주세요'); render(); return; } ui.sheet = {type: el.dataset.type}; render(); },
-  selShift: function (el) { var d = Number(el.dataset.m), ids = selIds(); S.stops.forEach(function (s) { if (!ui.sel.ids[s.id]) return; if (toMin(s.start) != null) s.start = fromMin(Math.max(0, Math.min(1439, toMin(s.start) + d))); if (toMin(s.end) != null) s.end = fromMin(Math.max(0, Math.min(1439, toMin(s.end) + d))); }); ui.sheet = null; ui.sel = null; commit('일정 ' + ids.length + '개를 ' + Math.abs(d) + '분 ' + (d > 0 ? '뒤로' : '앞으로') + ' 옮겼어요'); },
+  selShift: function (el) { var d = Number(el.dataset.m), ids = selIds(); S.stops.forEach(function (s) { if (!ui.sel.ids[s.id]) return; if (toMin(s.start) != null) s.start = fromMin(toMin(s.start) + d); if (toMin(s.end) != null) s.end = fromMin(toMin(s.end) + d); }); ui.sheet = null; ui.sel = null; commit('일정 ' + ids.length + '개를 ' + Math.abs(d) + '분 ' + (d > 0 ? '뒤로' : '앞으로') + ' 옮겼어요'); },
   selColor: function (el) { var c = el.dataset.c, ids = selIds(); S.stops.forEach(function (s) { if (ui.sel.ids[s.id]) s.color = c; }); ui.sheet = null; ui.sel = null; commit(c ? '일정 ' + ids.length + '개에 형광펜을 칠했어요' : '형광펜을 지웠어요'); },
   selDate: function (el) { var d = el.dataset.date || (document.getElementById('sel-date') || {}).value; if (!d) return; var copy = ui.sheet && ui.sheet.type === 'selCopy', ids = selIds();
     if (copy) S.stops.filter(function (s) { return ui.sel.ids[s.id]; }).forEach(function (s) { var c = clone(s); c.id = nid(); c.date = d; c.auto = ''; c.move = ''; c.moveAuto = false; c.moveKey = ''; S.stops.push(c); });
@@ -2018,7 +2022,7 @@ document.addEventListener('submit', function (e) {
     }
     if (sh.type === 'stop') {
       if (!v.title) { showErr('sheet-err', '장소나 할 것을 적어 주세요'); return; }
-      if (v.start && v.end && v.end < v.start) { showErr('sheet-err', '끝나는 시간이 시작보다 빨라요'); return; }
+      if (v.start && v.end && toMin(v.end) < toMin(v.start)) { showErr('sheet-err', '끝나는 시간이 시작보다 빨라요'); return; }
       var rec = {date: v.date, start: v.start, end: v.end, title: v.title, place: v.place, q: v.q, cat: v.cat || 'sight', booked: v.booked, move: v.move, note: v.note, color: v.color || '', autoStart: !v.start, checkGap: !!v.start, startAuto: false};
       if (sh.id) { var s = S.stops.filter(function (x) { return x.id === sh.id; })[0]; if (s) { if (!v.move) { rec.moveAuto = false; rec.moveKey = ''; } else if (v.move !== s.move) { rec.moveAuto = false; } Object.assign(s, rec); } }
       else S.stops.push(Object.assign({id: nid()}, rec));
