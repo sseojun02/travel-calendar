@@ -495,7 +495,7 @@ var TZS = [['Europe/Paris','파리'],['Europe/London','런던'],['Europe/Rome','
 var CATS = [['sight','관광'],['food','식사'],['cafe','카페'],['shop','쇼핑'],['stay','숙소'],['etc','기타']];
 var SPEND_CATS = ['식사','카페','교통','관광','쇼핑','숙소','기타'];
 var DOW = ['일','월','화','수','목','금','토'];
-var APP_VER = '1126-a';
+var APP_VER = '1203-a';
 var LS_KEY = 'travel-calendar-v1';
 /* 새 버전 알림 */
 function checkUpdate() {
@@ -603,6 +603,8 @@ var S = null;
 var ui = {tab: 'home', day: null, calY: null, calM: null, calSel: null, todoFilter: 'all', draft: {text: '', date: '', time: '', star: false}, todoBar: false, spend: {amt: '', memo: '', cat: '식사', cur: null}, sheet: null, toast: '', ai: {text: '', busy: false, err: '', msgs: []}, leg: null};
 var fbUser = null, authReady = false, localMode = false, unsub = null;
 var db = null, ref = null, loaded = false, syncStatus = 'connecting', saving = false, again = false, lastSaved = '', saveTimer = null;
+var DEV = Math.random().toString(36).slice(2, 10), dirty = false, inFlight = 0;
+function stable(o) { if (Array.isArray(o)) return '[' + o.map(stable).join(',') + ']'; if (o && typeof o === 'object') return '{' + Object.keys(o).sort().filter(function (k) { return o[k] !== undefined; }).map(function (k) { return JSON.stringify(k) + ':' + stable(o[k]); }).join(',') + '}'; return JSON.stringify(o === undefined ? null : o); }
 
 function emptyState(trip) {
   return {v: 1, trip: trip, stops: [], todos: [], bookings: [], spends: [], rates: {}, settings: {theme: '블루', dual: true, move: true}};
@@ -727,17 +729,19 @@ function dday() {
 /* ---------- storage ---------- */
 function lsGet() { try { var v = localStorage.getItem(LS_KEY); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
 function lsSet() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {} }
-function commit(msg) { lsSet(); if (msg) toast(msg); render(); scheduleSave(); scheduleMoves(); }
+function commit(msg) { dirty = true; lsSet(); if (msg) toast(msg); render(); scheduleSave(); scheduleMoves(); }
 function scheduleSave() { if (!ref) return; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 700); }
 function flush() {
   if (!ref || !S) return;
-  var body = JSON.stringify(S);
-  if (body === lastSaved) return;
-  lastSaved = body;
-  ref.set({v: 1, state: JSON.parse(body), updatedAt: Date.now()}).then(function () {
-    syncStatus = 'ok';
+  saveTimer = null;
+  var body = stable(S);
+  if (body === lastSaved) { dirty = false; return; }
+  lastSaved = body; inFlight++;
+  ref.set({v: 1, state: JSON.parse(JSON.stringify(S)), updatedAt: Date.now(), by: DEV}).then(function () {
+    inFlight--; syncStatus = 'ok';
+    if (stable(S) === body) dirty = false; else scheduleSave();
   }, function (e) {
-    lastSaved = '';
+    inFlight--; lastSaved = '';
     syncStatus = 'error';
     toast(e && e.code === 'permission-denied' ? '저장 권한이 없어요. Firestore 규칙을 확인해 주세요' : '저장하지 못했어요. 잠시 후 다시 시도해요');
     render();
@@ -764,13 +768,15 @@ function connect() {
       var remote = data && data.state ? data.state : null;
       if (!loaded) {
         loaded = true;
-        if (remote) { S = clone(remote); lastSaved = JSON.stringify(S); lsSet(); }
+        if (remote) { S = clone(remote); lastSaved = stable(S); lsSet(); }
         else if (S) scheduleSave();
         render(); scheduleMoves(2000); return;
       }
       if (remote) {
-        var j = JSON.stringify(remote);
-        if (j !== lastSaved && j !== JSON.stringify(S)) { S = clone(remote); lastSaved = j; lsSet(); render(); }
+        // 내 기기가 쓴 것이거나, 아직 저장 안 된 내 변경이 있으면 덮어쓰지 않아요 (삭제한 게 되살아나던 문제)
+        if (data.by === DEV || dirty || saveTimer || inFlight) return;
+        var j = stable(remote);
+        if (j !== lastSaved && j !== stable(S)) { if (typeof histPush === 'function') histPush('다른 기기에서 바뀜'); S = clone(remote); lastSaved = j; lsSet(); render(); }
       }
     }, function (e) {
       clearTimeout(timer); loaded = true; syncStatus = 'error';
@@ -1363,9 +1369,9 @@ function aiPrompt(text) {
     지역목록: legsSorted().map(function (l) { return {id: l.id, 나라: l.country, 도시: l.city, 시작: l.start, 끝: l.end, 통화: l.currency, 숙소: l.stay}; }),
     지금보는지역: curLeg().id,
     날짜목록: days.map(function (d) { return d.label + ' = ' + d.date + ' (' + DOW[parseD(d.date).getDay()] + ')'; }),
-    기존일정: S.stops.slice(0, 80).map(function (s) { return {id: s.id, date: s.date, start: s.start, end: s.end, title: s.title}; }),
-    할일: S.todos.slice(0, 60).map(function (x) { return {id: x.id, text: x.text, date: x.date}; }),
-    예약: S.bookings.slice(0, 30).map(function (b) { return {id: b.id, name: b.name, date: b.date}; })
+    기존일정: S.stops.slice().sort(function (a, b) { return (a.date + (a.start || '99')).localeCompare(b.date + (b.start || '99')); }).slice(0, 400).map(function (s) { var o = {id: s.id, date: s.date, start: s.start, end: s.end, title: s.title}; if (s.color) o.강조 = s.color; return o; }),
+    할일: S.todos.slice(0, 200).map(function (x) { return {id: x.id, text: x.text, date: x.date}; }),
+    예약: S.bookings.slice(0, 100).map(function (b) { return {id: b.id, name: b.name, date: b.date}; })
   };
   var hist = ui.ai.msgs.slice(-9, -1).map(function (m) { return (m.role === 'me' ? '사용자: ' + m.text : 'AI: ' + (m.reply || '') + (m.actions && m.actions.length ? ' [제안: ' + m.actions.map(function (x) { return x.type + ' ' + (x.title || x.name || x.text || x.memo || x.id || ''); }).join(', ') + (m.applied ? ' → 적용됨' : ' → 아직 적용 안 됨') + ']' : '')); });
   return [
@@ -1462,12 +1468,14 @@ function runMoves() {
       var p = pairs[+m.i]; if (!p) return;
       var min = Math.round(Number(m.min)); if (!(min > 0 && min < 600)) return;
       var mode = String(m.mode || '').slice(0, 6), line = String(m.line || '').slice(0, 20).trim();
+      var cur = S.stops.filter(function (x) { return x.id === p.stop.id; })[0]; if (!cur) return;
+      p.stop = cur;
       if (p.stop.move && !p.stop.moveAuto) return;
       p.stop.move = (line && mode !== '도보' ? line : mode) + ' · 약 ' + (min >= 60 ? Math.floor(min / 60) + '시간' + (min % 60 ? ' ' + (min % 60) + '분' : '') : min + '분');
       p.stop.moveAuto = true; p.stop.moveKey = p.key;
     });
-    moveBusy = false; lsSet(); render(); scheduleSave();
-    if (movePairs().length) scheduleMoves(3000);
+    moveBusy = false; dirty = true; lsSet(); render(); scheduleSave();
+    if (movePairs().length && arr.length) scheduleMoves(3000); else if (movePairs().length) moveFailAt = Date.now();
   }, function (e) { try { console.warn('[move]', e); } catch (x) {} moveBusy = false; moveFailAt = Date.now(); render(); });
 }
 function aiErrMsg(e) {
@@ -1503,6 +1511,8 @@ function aiApply(msg) {
     if (x.type === 'stay') { var sl4 = aiStayLeg(x); sl4.stay = {name: str(x.name), address: str(x.address) || str(x.name), inDate: okD(x.inDate) || sl4.start, checkin: okT(x.checkin), outDate: okD(x.outDate) || sl4.end, checkout: okT(x.checkout)}; syncStayStops(sl4); n++; }
     else if (x.type === 'stop' && str(x.title)) {
       var d = okD(x.date) || ui.day || S.trip.start, cat = /^(sight|food|cafe|shop|stay|etc)$/.test(x.cat) ? x.cat : 'sight';
+      var dupe = S.stops.some(function (y) { return y.date === d && (y.start || '') === okT(x.start) && y.title === str(x.title); });
+      if (dupe) { lastDay = d; return; }
       S.stops.push({id: nid(), date: d, start: okT(x.start), end: okT(x.end), title: str(x.title), place: str(x.place), q: str(x.q), cat: cat, booked: str(x.booked), move: '', note: str(x.note)});
       lastDay = d; n++;
     }
