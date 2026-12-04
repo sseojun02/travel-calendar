@@ -535,7 +535,7 @@ var TZS = [['Europe/Paris','파리'],['Europe/London','런던'],['Europe/Rome','
 var CATS = [['sight','관광'],['food','식사'],['cafe','카페'],['shop','쇼핑'],['stay','숙소'],['etc','기타']];
 var SPEND_CATS = ['식사','카페','교통','관광','쇼핑','숙소','기타'];
 var DOW = ['일','월','화','수','목','금','토'];
-var APP_VER = '1205-b';
+var APP_VER = '1205-c';
 var LS_KEY = 'travel-calendar-v1';
 /* 새 버전 알림 */
 function checkUpdate() {
@@ -589,7 +589,8 @@ function toMin(t) { if (!t) return null; var p = String(t).split(':').map(Number
 function tripDate(lc) { if (lc && lc.hm && toMin(lc.hm) >= 1440) { var d = parseD(lc.date); d.setDate(d.getDate() - 1); return ymd(d); } return lc ? lc.date : ''; }
 function fromMin(m) { m = Math.max(DAY_CUT, Math.min(1440 + DAY_CUT - 1, Math.round(m))); return pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60); }
 function moveMin(s) { if (s.moveHide) return 0; var t = String(s.move || ''), h = t.match(/(\d+)\s*시간/), m = t.match(/(\d+)\s*분/); return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0); }
-function isTravelStop(s) { return /이동|→|돌아오기|가는 길/.test(s.title || ''); }
+function isFlightStop(s) { var t = s.title || ''; return /(탑승|boarding)\s*$|항공편|비행편/i.test(t) || /(^|[^A-Za-z0-9])(?:[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])\s?[0-9]{1,4}(?![0-9A-Za-z])/.test(t); }
+function isTravelStop(s) { return /이동|→|돌아오기|가는 길/.test(s.title || '') || isFlightStop(s); }
 function isFixedStop(s) { return !!(s.booked || s.auto); }
 function stopEnd(s) { return toMin(s.end) != null ? toMin(s.end) : toMin(s.start); }
 /* 이동 시간을 넣었을 때 모자란 구간 */
@@ -1004,7 +1005,7 @@ function screenTimeline() {
   h += '<div style="display:flex;flex-direction:column">';
   list.forEach(function (s, i) {
     if (showNow && !nowDone && toMin(s.start) != null && toMin(s.start) > nowM) { h += nowLine(lc.hm); nowDone = true; }
-    if (S.settings.move && i > 0 && !isTravelStop(s) && !s.moveHide && (s.move || !samePlace(list[i - 1], s))) h += movePill(list[i - 1], s);
+    if (S.settings.move && i > 0 && !isTravelStop(s) && !s.moveHide && !(afterFlight(list[i - 1], s) && !s.move) && (s.move || !samePlace(list[i - 1], s))) h += movePill(list[i - 1], s);
     var dur = (toMin(s.end) != null && toMin(s.start) != null) ? toMin(s.end) - toMin(s.start) : 0;
     var sight = s.cat === 'sight';
     h += '<div style="display:flex;gap:10px">' +
@@ -1555,16 +1556,20 @@ function aiCall(text) {
 function samePlace(a, b) { var n = function (x) { return String(x || '').toLowerCase().split(',')[0].replace(/[^0-9a-z가-힣]/g, ''); }; var pa = n(a.q || a.place || a.title), pb = n(b.q || b.place || b.title); return placeOf(a) === placeOf(b) || (pa && pa === pb) || (n(a.place) && n(a.place) === n(b.place)); }
 function cleanSameMoves() { if (!S) return 0; var n = 0, days = {}; S.stops.forEach(function (x) { days[x.date] = 1; }); Object.keys(days).forEach(function (d) { var L = stopsOn(d); for (var i = 1; i < L.length; i++) { var b = L[i]; if (b.move && b.moveAuto && !b.moveMode && samePlace(L[i - 1], b)) { b.move = ''; n++; } } }); return n; }
 function placeOf(s) { var c = legFor(s.date).city || ''; return (s.q || [s.title.replace(/^(체크인|체크아웃) · /, ''), s.place].filter(Boolean).join(' ')) + (s.q ? '' : (c ? ', ' + c : '')); }
-function dirUrl(a, b) { return 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(placeOf(a)) + '&destination=' + encodeURIComponent(placeOf(b)) + '&travelmode=transit'; }
+// 비행·탑승 일정 다음 이동은 탑승 공항이 아니라 도착 공항에서 출발해요
+function fromPlace(a) { return isFlightStop(a) ? (a.arrive || (a.title.replace(/\s*탑승\s*$/, '') + ' 도착 공항')) : placeOf(a); }
+function dirUrl(a, b) { return 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(fromPlace(a)) + '&destination=' + encodeURIComponent(placeOf(b)) + '&travelmode=transit'; }
 var moveBusy = false, moveTimer = null, moveFailAt = 0;
 var MODES = [['', '자동 (AI 추천)', 'transit'], ['walk', '도보', 'walking'], ['subway', '지하철·대중교통', 'transit'], ['bus', '버스', 'transit'], ['train', '기차', 'transit'], ['flight', '비행기', 'driving'], ['car', '차·렌터카', 'driving'], ['taxi', '택시·우버', 'driving']];
 function modeName(m) { for (var i = 0; i < MODES.length; i++) if (MODES[i][0] === m) return MODES[i][1]; return ''; }
 function normMode(v) { v = String(v || '').toLowerCase(); if (!v) return null; if (/walk|도보|걸/.test(v)) return 'walk'; if (/flight|plane|비행|항공/.test(v)) return 'flight'; if (/train|amtrak|rail|기차|ktx|열차/.test(v)) return 'train'; if (/bus|버스/.test(v)) return 'bus'; if (/taxi|uber|lyft|택시|우버/.test(v)) return 'taxi'; if (/car|drive|렌터|운전|자가용|차/.test(v)) return 'car'; if (/subway|metro|transit|지하철|대중|메트로|전철/.test(v)) return 'subway'; return null; }
 function fmtMin(min) { return min >= 60 ? Math.floor(min / 60) + '시간' + (min % 60 ? ' ' + (min % 60) + '분' : '') : min + '분'; }
 function moveFar(s) { return !s.moveMode && s.moveAuto && moveMin(s) >= 75; }
-function pairKey(a, b) { return 'v2|' + placeOf(a) + ' → ' + placeOf(b) + (b.moveMode ? '|' + b.moveMode : ''); }
+// 비행 일정 바로 다음의 '공항 도착' 일정은 비행 시간이 이미 앞 일정에 들어 있어서 이동 0분
+function afterFlight(a, b) { return !!a && !!b && isFlightStop(a) && (b.moveMode === 'flight' || /공항|airport/i.test(b.title + ' ' + (b.place || '') + ' ' + (b.q || ''))); }
+function pairKey(a, b) { return 'v2|' + fromPlace(a) + ' → ' + placeOf(b) + (b.moveMode ? '|' + b.moveMode : ''); }
 function prevStop(b) { var L = stopsOn(b.date), i = L.indexOf(b); return i > 0 ? L[i - 1] : null; }
-function moveKnown(a, b) { return b.moveHide || samePlace(a, b) || isTravelStop(b) || (b.move && !b.moveAuto) || (b.moveAuto && b.moveKey === pairKey(a, b)); }
+function moveKnown(a, b) { return b.moveHide || samePlace(a, b) || afterFlight(a, b) || isTravelStop(b) || (b.move && !b.moveAuto) || (b.moveAuto && b.moveKey === pairKey(a, b)); }
 // 시작 시간 비워둔 일정 채우기 + 이동시간 부족하면 바꿀지 묻기
 function checkPending() {
   if (!S) return;
@@ -1613,14 +1618,14 @@ function pullChain(b) {
 var optsBusy = {};
 function fetchMoveOpts(id) {
   var b = findStop(id), a = b && prevStop(b); if (!a || optsBusy[id]) return;
-  var base = 'v2|' + placeOf(a) + ' → ' + placeOf(b);
+  var base = 'v2|' + fromPlace(a) + ' → ' + placeOf(b);
   if (b.moveOpts && b.moveOpts.key === base) return;
   optsBusy[id] = true;
   var prompt = ['너는 여행 동선 도우미야. 아래 구간을 수단별로 이동할 때 걸리는 시간을 추정해.',
     '시간(min)은 문 앞에서 문 앞까지야: 역·정류장·공항까지 가는 시간, 평균 대기, 탑승, 환승, 내려서 걷기를 모두 더해. 비행기는 공항까지 이동 + 수속·보안검색(국내선 약 90분) + 비행 + 도착 후 시내 이동까지 포함. 30·60처럼 뭉뚱그리지 말고 정수 분으로.',
     '현실적으로 안 되는 수단은 빼(예: 걸어서 2시간 넘으면 walk 제외, 같은 도시 안이면 flight·train 제외). line에는 대표 노선이나 짧은 설명(예: "Amtrak Northeast Regional", "7호선", "I-95")을 써.',
     '반드시 JSON 하나만: {"km":숫자,"best":"walk|subway|bus|train|flight|car|taxi","opts":[{"mode":"walk|subway|bus|train|flight|car|taxi","min":정수,"line":"..."}]}',
-    '구간: [' + (legFor(b.date).country || '') + ' ' + (legFor(b.date).city || '') + '] ' + placeOf(a) + ' → ' + placeOf(b)].join('\n');
+    '구간: [' + (legFor(b.date).country || '') + ' ' + (legFor(b.date).city || '') + '] ' + fromPlace(a) + ' → ' + placeOf(b)].join('\n');
   aiRaw(prompt, ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'], 45000).then(function (o) {
     optsBusy[id] = false;
     var cur = findStop(id); if (!cur) return;
@@ -1649,8 +1654,9 @@ function movePairs() {
       if (isTravelStop(b)) { if (b.moveAuto && b.move) { b.move = ''; b.moveKey = key; } continue; } // '이동' 일정 자체가 이동 시간
       if (b.moveAuto && b.moveKey === key) continue;      // 이미 계산됨
       if (b.moveHide) continue;                          // 숨긴 이동
+      if (afterFlight(a, b)) { if (b.moveAuto || !b.move) { b.move = ''; b.moveAuto = true; b.moveKey = key; } continue; } // 비행 직후 공항 도착
       if (samePlace(a, b)) { if (b.moveAuto || !b.move) { b.move = ''; b.moveAuto = true; b.moveKey = key; } continue; }
-      out.push({stop: b, mode: b.moveMode || '', from: placeOf(a), to: placeOf(b), key: key, city: legFor(d).city || '', country: legFor(d).country || ''});
+      out.push({stop: b, mode: b.moveMode || '', from: fromPlace(a), to: placeOf(b), key: key, city: legFor(d).city || '', country: legFor(d).country || ''});
     }
   });
   return out.slice(0, 15);
@@ -1671,6 +1677,7 @@ function runMoves() {
     '규칙: 걸어서 15분 이내면 도보. 아니면 그 도시에서 여행자가 흔히 쓰는 대중교통(지하철/메트로/버스/트램/기차/페리), 대중교통이 불편하면 택시. 노선을 확실히 알면 line에 짧게(예: "메트로 1호선", "7 트레인"), 모르면 빈 문자열.',
     '시간(min)은 출발지 문 앞에서 도착지 문 앞까지 실제로 걸리는 시간이야: 역·정류장까지 걷기 + 평균 대기 + 탑승 + 환승 + 내려서 걷기를 모두 더해. 30·60·90처럼 뭉뚱그려 반올림하지 말고 계산한 그대로 정수 분으로 써(예: 23, 47, 82). 애매하면 짧게 말고 넉넉한 쪽으로.',
     '반드시 JSON 하나만: {"moves":[{"i":번호,"mode":"도보|지하철|버스|트램|기차|페리|택시","line":"","min":숫자}]}',
+    '출발지가 "○○ 도착 공항"이면 그 항공편이 내리는 공항(도착 도시 쪽)에서 출발하는 거야.',
     '구간:',
     pairs.map(function (p, i) { return i + '. [' + p.country + ' ' + p.city + '] ' + p.from + ' → ' + p.to + (p.mode ? '  (수단 고정: ' + modeName(p.mode) + ' — 반드시 이 수단으로 계산)' : ''); }).join('\n')
   ].join('\n');
@@ -1805,12 +1812,14 @@ function sheetHtml() {
       '<div><label class="flabel" for="s-title">장소 · 할 것</label><input id="s-title" name="title" class="field" required value="' + esc(s.title) + '" placeholder="오르세 미술관"></div>' +
       '<div><label class="flabel" for="s-date">날짜</label><select id="s-date" name="date" class="field">' + days.map(function (d) { return '<option value="' + d.date + '"' + (d.date === s.date ? ' selected' : '') + '>' + d.label + ' · ' + mdDow(d.date) + '</option>'; }).join('') +
       (days.some(function (d) { return d.date === s.date; }) ? '' : '<option value="' + esc(s.date) + '" selected>' + mdDow(s.date) + '</option>') + '</select></div>' +
-      '<div class="row2"><div><label class="flabel" for="s-start">시작</label><input id="s-start" name="start" type="time" class="field num" value="' + esc(s.start) + '"></div><div><label class="flabel" for="s-end">끝</label><input id="s-end" name="end" type="time" class="field num" value="' + esc(s.end) + '"></div></div>' +
+      (function () { var fl = sh.id && isFlightStop(s), d = fl && toMin(s.end) != null && toMin(s.start) != null ? toMin(s.end) - toMin(s.start) : 0; return fl ? '<p style="margin:0;font-size:13px;color:var(--muted)">비행 일정이에요. 출발·도착 시간을 현지 시간으로 적으면 그 사이가 비행 시간으로 기록되고, 다음 일정은 도착 시간부터 이어져요.' + (d > 0 ? ' <b style="color:var(--ink)">비행 ' + fmtMin(d) + '</b>' : '') + '</p>' : ''; })() +
+      '<div class="row2"><div><label class="flabel" for="s-start">' + (isFlightStop(s) ? '출발' : '시작') + '</label><input id="s-start" name="start" type="time" class="field num" value="' + esc(s.start) + '"></div><div><label class="flabel" for="s-end">' + (isFlightStop(s) ? '도착' : '끝') + '</label><input id="s-end" name="end" type="time" class="field num" value="' + esc(s.end) + '"></div></div>' +
       '<div><span class="flabel">종류</span><div class="chips" data-group="cat">' + CATS.map(function (c) { return '<button type="button" class="chip' + (s.cat === c[0] ? ' on' : '') + '" data-act="pickChip" data-v="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div><input type="hidden" name="cat" value="' + esc(s.cat) + '"></div>' +
       '<div><span class="flabel">메인 일정 강조 색</span><div class="chips" data-group="color" style="gap:8px">' + HL.map(function (c) { return '<button type="button" class="chip sw' + ((s.color || '') === c[0] ? ' on' : '') + '" data-act="pickChip" data-v="' + c[0] + '" aria-label="' + c[1] + '" style="background:' + c[2] + ';' + (c[0] ? '' : 'border-color:' + ((s.color || '') ? '#D5D8DE' : 'var(--ink)') + ';') + '">' + (c[0] ? '' : '<span style="font-size:11px;color:var(--muted)">없음</span>') + '</button>'; }).join('') + '</div><input type="hidden" name="color" value="' + esc(s.color || '') + '"></div>' +
       '<div><label class="flabel" for="s-place">위치 메모</label><input id="s-place" name="place" class="field" value="' + esc(s.place) + '" placeholder="7구 · 5층 시계창"></div>' +
       '<div><label class="flabel" for="s-q">구글 지도 검색어 (비우면 이름으로 찾아요)</label><input id="s-q" name="q" class="field" value="' + esc(s.q) + '" placeholder="Musée d\'Orsay, Paris"></div>' +
       '<div class="row2"><div><label class="flabel" for="s-booked">예약 정보</label><input id="s-booked" name="booked" class="field" value="' + esc(s.booked) + '" placeholder="11:00 입장"></div><div><label class="flabel" for="s-move">여기까지 이동</label><input id="s-move" name="move" class="field" value="' + esc(s.move) + '" placeholder="비워두면 자동 계산"></div></div>' +
+      (isTravelStop(s) || s.arrive ? '<div><label class="flabel" for="s-arrive">도착 공항·역 (다음 일정 이동 계산에 써요)</label><input id="s-arrive" name="arrive" class="field" value="' + esc(s.arrive || '') + '" placeholder="Miami International Airport (MIA)"></div>' : '') +
       '<div><label class="flabel" for="s-note">메모</label><textarea id="s-note" name="note" class="field" rows="2">' + esc(s.note) + '</textarea></div>' +
       (sh.id && s.moveHide ? '<button type="button" class="btn soft" data-act="showMove" data-id="' + esc(sh.id) + '">앞 일정에서 오는 이동 표시 다시 켜기</button>' : '') +
       sheetButtons(!!sh.id);
@@ -2114,7 +2123,7 @@ document.addEventListener('submit', function (e) {
     if (sh.type === 'stop') {
       if (!v.title) { showErr('sheet-err', '장소나 할 것을 적어 주세요'); return; }
       if (v.start && v.end && toMin(v.end) < toMin(v.start)) { showErr('sheet-err', '끝나는 시간이 시작보다 빨라요'); return; }
-      var rec = {date: v.date, start: v.start, end: v.end, title: v.title, place: v.place, q: v.q, cat: v.cat || 'sight', booked: v.booked, move: v.move, note: v.note, color: v.color || '', autoStart: !v.start, checkGap: !!v.start, startAuto: false};
+      var rec = {date: v.date, start: v.start, end: v.end, title: v.title, place: v.place, q: v.q, cat: v.cat || 'sight', booked: v.booked, move: v.move, note: v.note, color: v.color || '', arrive: v.arrive || '', autoStart: !v.start, checkGap: !!v.start, startAuto: false};
       if (sh.id) { var s = S.stops.filter(function (x) { return x.id === sh.id; })[0]; if (s) { if (!v.move) { rec.moveAuto = false; rec.moveKey = ''; } else if (v.move !== s.move) { rec.moveAuto = false; } Object.assign(s, rec); } }
       else S.stops.push(Object.assign({id: nid()}, rec));
       ui.day = v.date;
