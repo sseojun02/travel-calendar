@@ -252,6 +252,7 @@ body.pp-open .shell{display:none}
 .mc-c.out .mc-n{opacity:.35}
 .mc-c.out .mc-e{opacity:.45}
 .mc-c.sel .mc-n{background:var(--ink);color:#fff}
+.mc-c.today:not(.sel) .mc-n{box-shadow:inset 0 0 0 1.5px var(--ink)}
 .mc-e{display:flex;align-items:center;gap:3px;font-size:11px;line-height:14px;color:var(--ink);white-space:nowrap;overflow:hidden;min-width:0}
 .mc-e i{width:5px;height:5px;border-radius:3px;flex-shrink:0}
 .mc-e span{overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -535,7 +536,7 @@ var TZS = [['Europe/Paris','파리'],['Europe/London','런던'],['Europe/Rome','
 var CATS = [['sight','관광'],['food','식사'],['cafe','카페'],['shop','쇼핑'],['stay','숙소'],['etc','기타']];
 var SPEND_CATS = ['식사','카페','교통','관광','쇼핑','숙소','기타'];
 var DOW = ['일','월','화','수','목','금','토'];
-var APP_VER = '1205-c';
+var APP_VER = '1220-a';
 var LS_KEY = 'travel-calendar-v1';
 /* 새 버전 알림 */
 function checkUpdate() {
@@ -1241,8 +1242,9 @@ function openPdf() {
   document.getElementById('pp-go').onclick = function () { window.print(); };
 }
 function screenCalendar() {
-  if (ui.calY == null) { var sd = parseD(S.trip.start); ui.calY = sd.getFullYear(); ui.calM = sd.getMonth(); }
-  if (!ui.calSel) ui.calSel = S.trip.start;
+  var todayD = tripDate(nowIn(autoLeg().tz)) || S.trip.start;
+  if (!ui.calSel) ui.calSel = todayD;          // 처음 열면 오늘 날짜를 골라둬요
+  if (ui.calY == null) { var sd = parseD(ui.calSel); ui.calY = sd.getFullYear(); ui.calM = sd.getMonth(); }
   var y = ui.calY, m = ui.calM, first = new Date(y, m, 1), len = new Date(y, m + 1, 0).getDate(), off = first.getDay();
   var cells = Math.ceil((off + len) / 7) * 7;
   var wkm = ui.calMode === 'week';
@@ -1266,7 +1268,7 @@ function screenCalendar() {
     L.slice(0, 3).forEach(function (s) { var hc = hlOf(s); r += s.color ? '<span class="mc-h" style="background:' + hc[2] + ';color:' + hc[3] + '">' + esc(s.title) + '</span>' : '<span class="mc-e"><i style="background:' + catDot(s.cat) + '"></i><span>' + esc(s.title) + '</span></span>'; });
     if (L.length > 3) r += '<span class="mc-more num">+' + (L.length - 3) + '</span>';
     var fg = dw === 0 ? '#C42B2B' : dw === 6 ? '#2F5BD3' : 'var(--ink)';
-    h += '<button class="mc-c' + (out ? ' out' : '') + (trip ? ' trip' : '') + (sel ? ' sel' : '') + '"' + (trip ? ' style="background:' + legTint(ds)[0] + '"' : '') + ' data-act="calSel" data-date="' + ds + '" aria-label="' + (dt.getMonth() + 1) + '월 ' + dt.getDate() + '일' + (L.length ? ', 일정 ' + L.length + '개' : '') + '" aria-pressed="' + sel + '">' +
+    h += '<button class="mc-c' + (out ? ' out' : '') + (trip ? ' trip' : '') + (sel ? ' sel' : '') + (ds === todayD ? ' today' : '') + '"' + (trip ? ' style="background:' + legTint(ds)[0] + '"' : '') + ' data-act="calSel" data-date="' + ds + '" aria-label="' + (dt.getMonth() + 1) + '월 ' + dt.getDate() + '일' + (L.length ? ', 일정 ' + L.length + '개' : '') + '" aria-pressed="' + sel + '">' +
       '<span class="mc-n num" style="' + (sel ? '' : 'color:' + fg) + '">' + dt.getDate() + '</span>' + r + '</button>';
   }
   h += '</div>' + legend + '</section>';
